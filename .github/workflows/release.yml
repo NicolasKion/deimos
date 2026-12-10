@@ -70,7 +70,10 @@ jobs:
       - name: Dump everything the network can supply
         run: |
           cargo build --release
-          target/release/deimos ./dump
+          target/release/deimos ./dump --export "$RUNNER_TEMP/sde.zip"
+
+      - name: Write what pyfa-rs is built from
+        run: target/release/deimos ./pyfa-data --pyfa --export "$RUNNER_TEMP/sde.zip"
 
       - name: Decode space components with the client's own loader
         id: spacecomps
@@ -94,6 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           tar --zstd -cf "eve-data-${{ needs.check.outputs.tag }}.tar.zst" -C dump .
+          tar --zstd -cf "pyfa-data-${{ needs.check.outputs.tag }}.tar.zst" -C pyfa-data .
           ls -lh ./*.tar.zst
 
       - name: Release
@@ -104,9 +108,12 @@ jobs:
           set -euo pipefail
           notes="Static data export build \`${{ needs.check.outputs.export_build }}\`, client build \`${{ needs.check.outputs.client_build }}\`.
 
-          One archive holding the whole dump: client \`.static\` containers, the export in client shape
+          \`eve-data\` holds the whole dump: client \`.static\` containers, the export in client shape
           and verbatim, and \`spacecomponentsbytype\` decoded with the client's own loader
-          (${{ steps.spacecomps.outputs.entries }} entries)."
+          (${{ steps.spacecomps.outputs.entries }} entries).
+
+          \`pyfa-data\` holds what pyfa-rs is built from: the export tables its database builder
+          reads, and its icons and renders."
 
           # Re-runs and forced builds land on a tag that already exists, so replace its assets
           # rather than falling over.

@@ -6,7 +6,7 @@
 
 use std::{
     fs::File,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, BufWriter, Write},
     path::Path,
 };
 
@@ -95,6 +95,26 @@ impl Export {
         Ok(counts)
     }
 
+    /// Copy `table` out to `dest` exactly as the export has it. Returns the number of records.
+    pub fn extract(&mut self, table: &str, dest: &Path) -> Result<usize, Error> {
+        let mut file = match self.archive.by_name(table) {
+            Ok(file) => file,
+            Err(zip::result::ZipError::FileNotFound) => return Err(Error::MissingEntry(table.to_owned())),
+            Err(err) => return Err(err.into()),
+        };
+        let fail = |source| Error::Write {
+            path: dest.display().to_string(),
+            source,
+        };
+        let mut out = LineCounter {
+            inner: BufWriter::with_capacity(256 * 1024, File::create(dest).map_err(fail)?),
+            lines: 0,
+        };
+        std::io::copy(&mut file, &mut out).map_err(fail)?;
+        out.inner.flush().map_err(fail)?;
+        Ok(out.lines)
+    }
+
     /// EVE client build the export was made from.
     pub fn build_number(&mut self) -> Result<u32, Error> {
         #[derive(serde::Deserialize)]
@@ -117,4 +137,22 @@ impl Export {
 pub struct Counts {
     pub read: usize,
     pub skipped: usize,
+}
+
+/// Counts the lines passing through to a file, which in a JSONL table is the records.
+struct LineCounter {
+    inner: BufWriter<File>,
+    lines: usize,
+}
+
+impl Write for LineCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.lines += buf[..written].iter().filter(|&&byte| byte == b'\n').count();
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }

@@ -8,6 +8,7 @@
 //!   --tables a,b,c        export tables to write out verbatim; defaults to all of them
 //!   --no-client           skip the client CDN entirely
 //!   --no-tables           skip the verbatim export tables (they are the bulk of the output)
+//!   --pyfa               write what pyfa-rs is built from instead: its tables, icons and renders
 //!   --icons-only          fetch only the icons into an existing dump
 //!   --list                list the client's containers and exit
 //! ```
@@ -15,8 +16,10 @@
 use std::{path::PathBuf, process::ExitCode};
 
 use deimos::{
+    Dump,
     cdn::Cdn,
     dump::{self, Containers, Tables},
+    pyfa,
 };
 
 fn main() -> ExitCode {
@@ -26,7 +29,7 @@ fn main() -> ExitCode {
             eprintln!("{message}");
             eprintln!(
                 "usage: deimos <out-dir> [--export <zip>] [--containers a,b,c] [--tables a,b,c] \
-                 [--no-client] [--no-tables] [--list]"
+                 [--no-client] [--no-tables] [--pyfa] [--list]"
             );
             return ExitCode::FAILURE;
         }
@@ -61,6 +64,12 @@ fn run(args: Args) -> Result<(), deimos::Error> {
         return Ok(());
     }
 
+    if args.pyfa {
+        println!("writing pyfa-rs data to {}", args.out_dir.display());
+        report(&pyfa::write_latest(&args.out_dir, args.export.as_deref())?);
+        return Ok(());
+    }
+
     let container_names = split(args.containers.as_deref());
     let containers = match (args.no_client, args.containers.is_some()) {
         (true, _) => Containers::None,
@@ -76,6 +85,11 @@ fn run(args: Args) -> Result<(), deimos::Error> {
 
     println!("writing dump to {}", args.out_dir.display());
     let dump = dump::write_latest(&args.out_dir, args.export.as_deref(), containers, tables)?;
+    report(&dump);
+    Ok(())
+}
+
+fn report(dump: &Dump) {
     for file in &dump.files {
         println!("  {:<45} {:>7} entries", file.path, file.written);
     }
@@ -83,7 +97,6 @@ fn run(args: Args) -> Result<(), deimos::Error> {
         println!("  {}: {} entries skipped", file.path, file.skipped);
     }
     println!("EVE build {}", dump.build_number);
-    Ok(())
 }
 
 fn split(list: Option<&str>) -> Vec<&str> {
@@ -99,6 +112,7 @@ struct Args {
     no_client: bool,
     no_tables: bool,
     icons_only: bool,
+    pyfa: bool,
     list: bool,
 }
 
@@ -111,6 +125,7 @@ impl Args {
         let mut no_client = false;
         let mut no_tables = false;
         let mut icons_only = false;
+        let mut pyfa = false;
         let mut list = false;
 
         let mut args = std::env::args().skip(1);
@@ -123,6 +138,7 @@ impl Args {
                 "--no-client" => no_client = true,
                 "--no-tables" => no_tables = true,
                 "--icons-only" => icons_only = true,
+                "--pyfa" => pyfa = true,
                 "--list" => list = true,
                 "-h" | "--help" => return Err(String::new()),
                 other if other.starts_with('-') => return Err(format!("unknown option {other}")),
@@ -143,6 +159,7 @@ impl Args {
             no_client,
             no_tables,
             icons_only,
+            pyfa,
             list,
         })
     }

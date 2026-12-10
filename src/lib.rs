@@ -37,6 +37,9 @@
 //!
 //! Every file is a JSON object keyed by entity ID.
 //!
+//! [`pyfa`] writes a different directory, for an app rather than an engine: the export tables
+//! pyfa-rs builds its database from, and the icons and renders it shows.
+//!
 //! # Example
 //!
 //! ```no_run
@@ -52,6 +55,7 @@ use std::path::Path;
 
 pub mod cdn;
 pub mod dump;
+pub mod pyfa;
 pub mod sde;
 mod tables;
 

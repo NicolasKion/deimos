@@ -60,6 +60,8 @@ pub struct Cdn {
     build: String,
     /// Readable containers by name, plus everything else under `res:/staticdata/` for [`Cdn::fetch`].
     resources: BTreeMap<String, Resource>,
+    /// Content hashes of interface art and renders, by normalized path.
+    images: BTreeMap<String, String>,
 }
 
 impl Cdn {
@@ -83,11 +85,12 @@ impl Cdn {
             .json()?;
         let app_index = format!("{BINARIES}/eveonline_{}.txt", info.build);
         let res_index = lookup(&http, &app_index, "app:/resfileindex.txt")?;
-        let resources = static_data_index(&http, &format!("{BINARIES}/{res_index}"))?;
+        let (resources, images) = static_data_index(&http, &format!("{BINARIES}/{res_index}"))?;
         Ok(Self {
             http,
             build: info.build,
             resources,
+            images,
         })
     }
 
@@ -142,6 +145,25 @@ impl Cdn {
             .find(|resource| resource.path == res_path)
             .map(|resource| &resource.hash)
             .ok_or_else(|| Error::MissingClientFile(res_path.to_owned()))?;
+        self.fetch_hash(hash)
+    }
+
+    /// Normalized paths of the images the client has: interface art, and the renders it keeps
+    /// beside its models.
+    pub fn images(&self) -> impl Iterator<Item = &str> {
+        self.images.keys().map(String::as_str)
+    }
+
+    /// Fetch an image by its `res:/` path, however the caller spells it. `None` means the client
+    /// has no such file, as opposed to the download failing.
+    pub fn fetch_image(&self, res_path: &str) -> Result<Option<Vec<u8>>, Error> {
+        match self.images.get(&normalize(res_path)) {
+            Some(hash) => self.fetch_hash(hash).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn fetch_hash(&self, hash: &str) -> Result<Vec<u8>, Error> {
         Ok(self
             .http
             .get(format!("{RESOURCES}/{hash}"))
@@ -150,6 +172,28 @@ impl Cdn {
             .bytes()?
             .to_vec())
     }
+}
+
+/// A `res:/` path the way the image index keys it. The client's own data spells paths with mixed
+/// case, backslashes and doubled slashes.
+pub fn normalize(res_path: &str) -> String {
+    res_path.to_ascii_lowercase().replace('\\', "/").replace("//", "/")
+}
+
+/// Take a normalized render path apart: `<folder>/<graphic ID>_<size>.png` or `.jpg` gives the
+/// folder, the graphic and the size. The client keeps each render at several sizes.
+pub fn parse_render(path: &str) -> Option<(&str, i32, u32)> {
+    let (folder, file) = path.rsplit_once('/')?;
+    let (stem, extension) = file.rsplit_once('.')?;
+    if !matches!(extension, "png" | "jpg") {
+        return None;
+    }
+    let (graphic, size) = stem.split_once('_')?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(graphic) || !digits(size) {
+        return None;
+    }
+    Some((folder, graphic.parse().ok()?, size.parse().ok()?))
 }
 
 /// Rows of the `cache` table a container holds, or `None` if this file has no such table.
@@ -170,11 +214,21 @@ fn read_cache_table(db_path: &std::path::Path, container: &str) -> Result<Option
     rows.collect::<Result<Vec<_>, _>>().map(Some).map_err(fail)
 }
 
-/// Static data and interface art from the resource index. Static data is keyed by container name,
-/// since that is how callers ask for it; art is keyed by its full path.
-fn static_data_index(http: &reqwest::blocking::Client, url: &str) -> Result<BTreeMap<String, Resource>, Error> {
+/// Static data and interface art from the resource index, and the hashes of every image. Static
+/// data is keyed by container name, since that is how callers ask for it; art is keyed by its full
+/// path.
+#[allow(clippy::type_complexity)]
+fn static_data_index(
+    http: &reqwest::blocking::Client,
+    url: &str,
+) -> Result<(BTreeMap<String, Resource>, BTreeMap<String, String>), Error> {
     let mut resources = BTreeMap::new();
+    let mut images = BTreeMap::new();
     for_each_index_line(http, url, |path, hash, bytes| {
+        let normal = normalize(path);
+        if normal.starts_with(UI) || parse_render(&normal).is_some() {
+            images.insert(normal, hash.to_owned());
+        }
         let wanted = path.starts_with(STATIC_DATA) || path.to_ascii_lowercase().starts_with(UI);
         if let Some(bytes) = bytes.filter(|_| wanted) {
             let resource = Resource {
@@ -190,7 +244,7 @@ fn static_data_index(http: &reqwest::blocking::Client, url: &str) -> Result<BTre
         }
         true
     })?;
-    Ok(resources)
+    Ok((resources, images))
 }
 
 /// Content hash of one path in an index, stopping as soon as it turns up.

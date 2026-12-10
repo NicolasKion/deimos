@@ -21,6 +21,7 @@ CCP ships a new export or client build.
 target/release/deimos ./eve-data                     # build one yourself
 target/release/deimos ./eve-data --export ./sde.zip  # reusing an export you have
 target/release/deimos --list                         # what the client has, and what is readable
+target/release/deimos ./pyfa-data --pyfa             # what pyfa-rs is built from, images included
 ```
 
 ```rust
@@ -42,6 +43,26 @@ let dump = dump::write_latest("./eve-data".as_ref(), None, Containers::All, Tabl
 Each file is a JSON object keyed by entity ID. `fsd_built` holds only containers whose client shape
 is known and checked; the rest of the export lands in `sde` in its own shape rather than a guessed
 one.
+
+## pyfa-rs
+
+[pyfa-rs](https://github.com/DarkFenX/pyfa-rs) wants more than its engine does: names, market
+groups, icons, renders. `--pyfa` writes all of it, and nothing else:
+
+```text
+<out>/sde/<table>.jsonl             the export tables its database builder reads, verbatim
+<out>/icon/<icon ID>.png            icons of items, market groups, attributes, fighter abilities
+<out>/render/<graphic ID>.jpg       renders of ships, structures, drones, fighters, deployables
+```
+
+```sh
+edb-builder --sde <out>/sde --output eve.db
+app --edb eve.db --imgs <out>
+```
+
+The images are the ones `tools/image_export` in pyfa-rs takes from an installed client, found here
+through the export's `icons` and `graphics` tables and fetched from the CDN. Releases carry this as
+`pyfa-data-<tag>.tar.zst`.
 
 ## Sources
 

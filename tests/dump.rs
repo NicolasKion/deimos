@@ -163,3 +163,36 @@ fn every_export_table_is_written() {
     assert_eq!(written, expected, "not every export table was written");
     println!("{written} export tables written verbatim");
 }
+
+#[test]
+fn pyfa_data_has_its_tables_and_images() {
+    let Some(zip) = std::env::var_os("DEIMOS_SDE_ZIP").map(PathBuf::from) else {
+        println!("DEIMOS_SDE_ZIP is not set, skipping - see the module docs");
+        return;
+    };
+
+    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pyfa-data");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let written = deimos::pyfa::write_latest(&out_dir, Some(&zip)).expect("could not write pyfa-rs data");
+
+    // Tables go out byte for byte, so a record count that matches a parse of the export is enough.
+    let mut export = Export::open(&zip).expect("could not open the export");
+    for table in deimos::pyfa::TABLES {
+        let path = format!("sde/{table}.jsonl");
+        let file = written.files.iter().find(|file| file.path == path).expect("a table was not reported");
+        let counts = export
+            .read(&format!("{table}.jsonl"), |_: serde_json::Value| Ok(()))
+            .expect("could not read the table back");
+        assert_eq!(file.written, counts.read, "{path} lost records");
+        assert!(out_dir.join(&path).is_file(), "{path} was not written");
+    }
+
+    // A handful of images the export names are not in the client; more than that is a path the
+    // lookup has stopped understanding.
+    for (dir, least) in [("icon", 3000), ("render", 500)] {
+        let file = written.files.iter().find(|file| file.path == dir).expect("images were not reported");
+        assert!(file.written > least, "only {} files in {dir}", file.written);
+        assert!(file.skipped < 10, "{} of {dir} unavailable", file.skipped);
+        assert_eq!(std::fs::read_dir(out_dir.join(dir)).unwrap().count(), file.written);
+    }
+}

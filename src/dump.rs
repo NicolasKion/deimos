@@ -41,6 +41,23 @@ pub fn write_latest(
     containers: Containers<'_>,
     tables: Tables<'_>,
 ) -> Result<Dump, Error> {
+    let mut export = open_export(export_zip)?;
+    let build_number = export.build_number()?;
+    let mut files = write_export(&mut export, out_dir)?;
+    files.extend(write_tables(&mut export, tables, out_dir)?);
+
+    if !matches!(containers, Containers::None) {
+        let cdn = Cdn::connect()?;
+        files.extend(write_containers(&cdn, containers, out_dir)?);
+        files.push(write_icons(&cdn, &mut export, out_dir)?);
+    }
+
+    Ok(Dump { build_number, files })
+}
+
+/// Open the export at `export_zip`, downloading the current one there first if nothing is there
+/// yet, or to a temporary file if no path was given.
+pub(crate) fn open_export(export_zip: Option<&Path>) -> Result<Export, Error> {
     let zip = match export_zip {
         Some(path) if path.exists() => path.to_owned(),
         Some(path) => {
@@ -53,19 +70,7 @@ pub fn write_latest(
             path
         }
     };
-
-    let mut export = Export::open(&zip)?;
-    let build_number = export.build_number()?;
-    let mut files = write_export(&mut export, out_dir)?;
-    files.extend(write_tables(&mut export, tables, out_dir)?);
-
-    if !matches!(containers, Containers::None) {
-        let cdn = Cdn::connect()?;
-        files.extend(write_containers(&cdn, containers, out_dir)?);
-        files.push(write_icons(&cdn, &mut export, out_dir)?);
-    }
-
-    Ok(Dump { build_number, files })
+    Export::open(&zip)
 }
 
 /// Write everything derivable from a static data export: `phobos/metadata.json` and the
